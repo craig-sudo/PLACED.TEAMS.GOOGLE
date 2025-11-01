@@ -1,0 +1,8 @@
+{
+  "name": "PLACED Team Hub",
+  "description": "PLACED: One team, one home. The all-in-one AI-powered portal for your business, integrating job management, financials, team communication, and advanced Gemini AI features.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ]
+}
