@@ -3,13 +3,15 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { GoogleGenAI, GenerateContentResponse, Chat } from "@google/genai";
 import { 
-    ChatMessage, UserProfile, Job, Estimate, Invoice, MaterialLog, HourLog, WeeklyReport, ToolLog, MaterialOrder
+    ChatMessage, UserProfile, Job, Estimate, Invoice, MaterialLog, HourLog, WeeklyReport, ToolLog, MaterialOrder, AspectRatio, Lead, SafetyIncident, ToolboxTalk
 } from './types';
-import { LogoIcon, DashboardIcon, ChatIcon, UserIcon, BotIcon, InvoiceIcon, MaterialsIcon, ClockIcon, EstimateIcon, ReportIcon, ToolIcon, MarketingIcon, BookworkIcon, ForemanIcon, SafetyIcon, CrewIcon } from './components/icons';
-import { mockJobs } from './data/mockData';
-import { resizeImage } from './utils/helpers';
+import { LogoIcon, DashboardIcon, ChatIcon, UserIcon, BotIcon, InvoiceIcon, MaterialsIcon, ClockIcon, EstimateIcon, ReportIcon, ToolIcon, MarketingIcon, BookworkIcon, ForemanIcon, SafetyIcon, CrewIcon, TerminalIcon } from './components/icons';
+import { mockJobs, mockLeads, mockSafetyIncidents, mockToolboxTalks } from './data/mockData';
+import { resizeImage, fileToBase64 } from './utils/helpers';
+import { getComplexResponse, generateImage, analyzeImage } from './services/geminiService';
 
-type View = 'DASHBOARD' | 'CHAT' | 'PROFILE' | 'MARKETING' | 'BOOKWORK' | 'FOREMAN' | 'SAFETY' | 'CREW';
+
+type View = 'DASHBOARD' | 'CHAT' | 'PROFILE' | 'MARKETING' | 'BOOKWORK' | 'FOREMAN' | 'SAFETY' | 'CREW' | 'TERMINAL';
 type JobModalTab = 'Details' | 'Estimates' | 'Invoices' | 'Reports' | 'Tools' | 'Materials' | 'Hours';
 
 
@@ -161,6 +163,138 @@ const ChatView = () => {
                     />
                     <Button onClick={handleSend} disabled={loading || !input.trim()}>Send</Button>
                 </div>
+            </div>
+        </div>
+    );
+};
+
+const TerminalView = () => {
+    const [history, setHistory] = useState<{ type: 'command' | 'response' | 'error'; content: string }[]>([
+        { type: 'response', content: 'Welcome to the PLACED AI Studio Terminal.\nType a command to interact with Gemini Pro.' },
+    ]);
+    const [input, setInput] = useState('');
+    const [loading, setLoading] = useState(false);
+    const [commandHistory, setCommandHistory] = useState<string[]>([]);
+    const [historyIndex, setHistoryIndex] = useState(-1);
+    const terminalEndRef = useRef<HTMLDivElement>(null);
+    const inputRef = useRef<HTMLInputElement>(null);
+
+    const aiRef = useRef<GoogleGenAI | null>(null);
+    const getAiInstance = () => {
+        if (!aiRef.current) {
+            if (!process.env.API_KEY) {
+                console.error("API_KEY environment variable not set");
+                return null;
+            }
+            aiRef.current = new GoogleGenAI({ apiKey: process.env.API_KEY });
+        }
+        return aiRef.current;
+    };
+
+    useEffect(() => {
+        terminalEndRef.current?.scrollIntoView();
+    }, [history, loading]);
+    
+    useEffect(() => {
+        inputRef.current?.focus();
+    }, []);
+
+    const handleCommandSubmit = async (command: string) => {
+        if (!command.trim() || loading) return;
+
+        setHistory(prev => [...prev, { type: 'command' as const, content: command }]);
+        if (command !== commandHistory[0]) {
+             setCommandHistory(prev => [command, ...prev]);
+        }
+        setHistoryIndex(-1);
+        setInput('');
+        setLoading(true);
+
+        try {
+            const ai = getAiInstance();
+            if (!ai) {
+                 throw new Error("AI Client not initialized. Check API Key.");
+            }
+            const response = await ai.models.generateContent({
+                model: 'gemini-2.5-pro',
+                contents: command,
+            });
+            setHistory(prev => [...prev, { type: 'response', content: response.text }]);
+        } catch (error) {
+            console.error("Terminal error:", error);
+            const errorMessage = error instanceof Error ? error.message : 'An unknown error occurred.';
+            setHistory(prev => [...prev, { type: 'error', content: `Error: ${errorMessage}` }]);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            handleCommandSubmit(input);
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (historyIndex < commandHistory.length - 1) {
+                const newIndex = historyIndex + 1;
+                setHistoryIndex(newIndex);
+                setInput(commandHistory[newIndex]);
+            }
+        } else if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (historyIndex > 0) {
+                const newIndex = historyIndex - 1;
+                setHistoryIndex(newIndex);
+                setInput(commandHistory[newIndex]);
+            } else if (historyIndex === 0) {
+                setHistoryIndex(-1);
+                setInput('');
+            }
+        }
+    };
+
+    return (
+        <div className="h-full flex flex-col bg-black text-white font-mono" onClick={() => inputRef.current?.focus()}>
+            <div className="flex-grow overflow-y-auto p-4 text-sm">
+                {history.map((entry, index) => (
+                    <div key={index} className="mb-2">
+                        {entry.type === 'command' && (
+                            <div className="flex items-center">
+                                <span className="text-green-400 mr-2">{'>'}</span>
+                                <span>{entry.content}</span>
+                            </div>
+                        )}
+                        {entry.type === 'response' && (
+                            <pre className="whitespace-pre-wrap text-gray-300">{entry.content}</pre>
+                        )}
+                        {entry.type === 'error' && (
+                            <pre className="whitespace-pre-wrap text-red-400">{entry.content}</pre>
+                        )}
+                    </div>
+                ))}
+                {loading && (
+                     <div className="flex items-center space-x-2 pt-2">
+                         <div className="w-2 h-2 bg-gray-400 rounded-full animate-pulse"></div>
+                         <div className="w-2 h-2 bg-gray-400 rounded-full animate-pulse delay-75"></div>
+                         <div className="w-2 h-2 bg-gray-400 rounded-full animate-pulse delay-150"></div>
+                     </div>
+                )}
+                <div ref={terminalEndRef} />
+            </div>
+            <div className="flex items-center p-4 border-t border-gray-800">
+                <span className="text-green-400 mr-2">{'>'}</span>
+                <input
+                    ref={inputRef}
+                    type="text"
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    className="flex-1 bg-transparent border-none outline-none text-white w-full"
+                    placeholder="Enter a command..."
+                    autoFocus
+                    disabled={loading}
+                    spellCheck="false"
+                />
             </div>
         </div>
     );
@@ -322,17 +456,295 @@ const ProfileView: React.FC<{
     );
 };
 
-const PlaceholderView: React.FC<{title: string; description: string}> = ({ title, description }) => (
-    <div>
-        <h1 className="text-3xl font-bold">{title}</h1>
-        <p className="text-gray-400 mt-2 mb-6">{description}</p>
-        <Card title="Under Construction">
-            <div className="text-center text-gray-400 py-8">
-                <p>This feature is coming soon!</p>
+const MarketingView: React.FC<{ leads: Lead[] }> = ({ leads }) => {
+    const [contentPrompt, setContentPrompt] = useState('');
+    const [contentResult, setContentResult] = useState('');
+    const [contentLoading, setContentLoading] = useState(false);
+    
+    const [imagePrompt, setImagePrompt] = useState('');
+    const [aspectRatio, setAspectRatio] = useState<AspectRatio>('1:1');
+    const [imageResult, setImageResult] = useState('');
+    const [imageLoading, setImageLoading] = useState(false);
+
+    const handleGenerateContent = async () => {
+        if (!contentPrompt.trim()) return;
+        setContentLoading(true);
+        setContentResult('');
+        try {
+            const result = await getComplexResponse(`Generate marketing content for a construction company. The topic is: "${contentPrompt}". Make it engaging and professional.`);
+            setContentResult(result);
+        } catch (error) {
+            console.error(error);
+            setContentResult("Error generating content.");
+        } finally {
+            setContentLoading(false);
+        }
+    };
+
+    const handleGenerateImage = async () => {
+        if (!imagePrompt.trim()) return;
+        setImageLoading(true);
+        setImageResult('');
+        try {
+            const result = await generateImage(imagePrompt, aspectRatio);
+            setImageResult(result);
+        } catch (error) {
+            console.error(error);
+        } finally {
+            setImageLoading(false);
+        }
+    };
+
+    return (
+        <div>
+            <h1 className="text-3xl font-bold">Marketing Hub</h1>
+            <p className="text-gray-400 mt-2 mb-6">Manage marketing campaigns, leads, and AI-powered content generation.</p>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <Card title="AI Content Creator">
+                    <div className="space-y-4">
+                        <TextArea placeholder="e.g., A blog post about the benefits of composite decking" value={contentPrompt} onChange={e => setContentPrompt(e.target.value)} disabled={contentLoading}/>
+                        <Button onClick={handleGenerateContent} disabled={contentLoading}>{contentLoading ? 'Generating...' : 'Generate Content'}</Button>
+                        {contentLoading && <p className="text-gray-400">AI is thinking...</p>}
+                        {contentResult && <div className="bg-gray-900/50 p-4 rounded-lg max-h-60 overflow-y-auto"><pre className="whitespace-pre-wrap text-gray-200">{contentResult}</pre></div>}
+                    </div>
+                </Card>
+                <Card title="AI Image Generator">
+                    <div className="space-y-4">
+                        <TextInput placeholder="e.g., A modern kitchen with an island" value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} disabled={imageLoading}/>
+                        <Select value={aspectRatio} onChange={e => setAspectRatio(e.target.value as AspectRatio)} disabled={imageLoading}>
+                            <option value="1:1">1:1 (Square)</option>
+                            <option value="16:9">16:9 (Widescreen)</option>
+                            <option value="9:16">9:16 (Vertical)</option>
+                        </Select>
+                        <Button onClick={handleGenerateImage} disabled={imageLoading}>{imageLoading ? 'Generating...' : 'Generate Image'}</Button>
+                        {imageLoading && <p className="text-gray-400">AI is creating...</p>}
+                        {imageResult && <img src={`data:image/jpeg;base64,${imageResult}`} alt="Generated content" className="rounded-lg w-full"/>}
+                    </div>
+                </Card>
+                 <Card title="Lead Management" className="lg:col-span-2">
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left">
+                            <thead>
+                                <tr className="border-b border-gray-700">
+                                    <th className="p-2">Name</th><th className="p-2">Email</th><th className="p-2">Status</th><th className="p-2">Source</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {leads.map(lead => (
+                                    <tr key={lead.id} className="border-b border-gray-700/50">
+                                        <td className="p-2">{lead.name}</td><td className="p-2">{lead.email}</td><td className="p-2">{lead.status}</td><td className="p-2">{lead.source}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </Card>
             </div>
-        </Card>
-    </div>
-);
+        </div>
+    );
+};
+
+const BookworkView: React.FC<{ jobs: Job[] }> = ({ jobs }) => {
+    const allInvoices = jobs.flatMap(job => job.invoices || []);
+    const allEstimates = jobs.flatMap(job => job.estimates || []);
+
+    const totalOverdue = allInvoices.filter(inv => inv.status === 'Overdue').reduce((sum, inv) => sum + inv.amount, 0);
+    const totalSent = allInvoices.filter(inv => inv.status === 'Sent').reduce((sum, inv) => sum + inv.amount, 0);
+    const totalAcceptedValue = allEstimates.filter(est => est.status === 'Accepted').reduce((sum, est) => sum + est.amount, 0);
+
+    return (
+        <div>
+            <h1 className="text-3xl font-bold">Bookwork</h1>
+            <p className="text-gray-400 mt-2 mb-6">Handle accounting, payroll, and financial management.</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mb-6">
+                <div className="bg-red-800/50 p-4 rounded-lg"><h3 className="text-sm text-red-200">Total Overdue</h3><p className="text-2xl font-bold">${totalOverdue.toLocaleString()}</p></div>
+                <div className="bg-blue-800/50 p-4 rounded-lg"><h3 className="text-sm text-blue-200">Outstanding Invoices</h3><p className="text-2xl font-bold">${totalSent.toLocaleString()}</p></div>
+                <div className="bg-green-800/50 p-4 rounded-lg"><h3 className="text-sm text-green-200">Accepted Estimates</h3><p className="text-2xl font-bold">${totalAcceptedValue.toLocaleString()}</p></div>
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                 <Card title="All Invoices">
+                    <div className="space-y-2 max-h-96 overflow-y-auto">
+                        {allInvoices.map(inv => <div key={inv.id} className="bg-gray-900/50 p-3 rounded-md flex justify-between"><span>{inv.client}</span><span>${inv.amount.toLocaleString()} <span className="text-xs text-gray-400">{inv.status}</span></span></div>)}
+                    </div>
+                </Card>
+                 <Card title="All Estimates">
+                    <div className="space-y-2 max-h-96 overflow-y-auto">
+                        {allEstimates.map(est => <div key={est.id} className="bg-gray-900/50 p-3 rounded-md flex justify-between"><span>{est.client}</span><span>${est.amount.toLocaleString()} <span className="text-xs text-gray-400">{est.status}</span></span></div>)}
+                    </div>
+                </Card>
+            </div>
+        </div>
+    );
+};
+
+const ForemanView: React.FC<{ jobs: Job[] }> = ({ jobs }) => {
+    const activeJobs = jobs.filter(job => job.status === 'In Progress');
+    const [imageFile, setImageFile] = useState<File | null>(null);
+    const [imagePreview, setImagePreview] = useState<string>('');
+    const [imagePrompt, setImagePrompt] = useState('');
+    const [imageAnalysis, setImageAnalysis] = useState('');
+    const [analysisLoading, setAnalysisLoading] = useState(false);
+
+    const handleFileChange = (file: File) => {
+        setImageFile(file);
+        setImagePreview(URL.createObjectURL(file));
+    };
+
+    const handleAnalyzeImage = async () => {
+        if (!imageFile || !imagePrompt) return;
+        setAnalysisLoading(true);
+        setImageAnalysis('');
+        try {
+            const base64Data = await fileToBase64(imageFile);
+            const result = await analyzeImage(imagePrompt, base64Data, imageFile.type);
+            setImageAnalysis(result);
+        } catch (error) {
+            console.error(error);
+            setImageAnalysis('Error analyzing image.');
+        } finally {
+            setAnalysisLoading(false);
+        }
+    };
+
+    return (
+        <div>
+            <h1 className="text-3xl font-bold">Foreman Hub</h1>
+            <p className="text-gray-400 mt-2 mb-6">A dedicated space for foremen to manage crews and sites.</p>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <Card title="Active Jobs">
+                    <div className="space-y-3">
+                        {activeJobs.length ? activeJobs.map(job => (
+                            <div key={job.id} className="bg-gray-700/50 p-3 rounded-lg">
+                                <h3 className="font-bold">{job.title}</h3>
+                                <p className="text-sm text-gray-400">{job.location}</p>
+                            </div>
+                        )) : <p className="text-gray-500">No jobs currently in progress.</p>}
+                    </div>
+                </Card>
+                 <Card title="AI Site Analyzer">
+                     <div className="space-y-4">
+                        <FileInput onFileSelect={handleFileChange} accept="image/*" />
+                        {imagePreview && <img src={imagePreview} className="rounded-lg max-h-48 w-full object-cover" />}
+                        <TextArea placeholder="Ask a question about the image... e.g., 'What safety issues are present?'" value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} disabled={analysisLoading} />
+                        <Button onClick={handleAnalyzeImage} disabled={!imageFile || !imagePrompt || analysisLoading}>{analysisLoading ? 'Analyzing...' : 'Analyze Image'}</Button>
+                        {analysisLoading && <p className="text-gray-400">AI is analyzing...</p>}
+                        {imageAnalysis && <div className="bg-gray-900/50 p-4 rounded-lg"><pre className="whitespace-pre-wrap text-gray-200">{imageAnalysis}</pre></div>}
+                     </div>
+                 </Card>
+            </div>
+        </div>
+    );
+};
+
+const SafetyView: React.FC<{ incidents: SafetyIncident[], talks: ToolboxTalk[] }> = ({ incidents, talks }) => {
+    const [selectedTalk, setSelectedTalk] = useState<ToolboxTalk | null>(null);
+    const [reportDescription, setReportDescription] = useState('');
+    const [generatedReport, setGeneratedReport] = useState('');
+    const [reportLoading, setReportLoading] = useState(false);
+    
+    const handleGenerateReport = async () => {
+        if (!reportDescription.trim()) return;
+        setReportLoading(true);
+        setGeneratedReport('');
+        const prompt = `Generate a formal safety incident report based on the following description. Structure it with sections for Date/Time, Location, Description of Incident, Persons Involved, Immediate Actions Taken, and Recommendations. Description: "${reportDescription}"`;
+        try {
+            const result = await getComplexResponse(prompt);
+            setGeneratedReport(result);
+        } catch (error) {
+            console.error(error);
+            setGeneratedReport('Error generating report.');
+        } finally {
+            setReportLoading(false);
+        }
+    };
+    
+    return (
+        <div>
+            <h1 className="text-3xl font-bold">Safety</h1>
+            <p className="text-gray-400 mt-2 mb-6">Centralize safety protocols, reports, and compliance.</p>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <Card title="Toolbox Talks">
+                    <div className="space-y-2">
+                        {talks.map(talk => (
+                             <button key={talk.id} onClick={() => setSelectedTalk(talk)} className="w-full text-left p-3 bg-gray-700/50 hover:bg-gray-700 rounded-lg">{talk.topic}</button>
+                        ))}
+                    </div>
+                     {selectedTalk && (
+                        <div className="mt-4 p-4 bg-gray-900/50 rounded-lg">
+                            <h3 className="font-bold text-lg mb-2">{selectedTalk.topic}</h3>
+                            <ul className="list-disc list-inside space-y-1 text-gray-300">
+                                {selectedTalk.points.map((point, i) => <li key={i}>{point}</li>)}
+                            </ul>
+                        </div>
+                    )}
+                </Card>
+                <Card title="AI Incident Report Generator">
+                    <div className="space-y-4">
+                        <TextArea placeholder="Describe the incident: what, where, when, who..." value={reportDescription} onChange={e => setReportDescription(e.target.value)} disabled={reportLoading} rows={6} />
+                        <Button onClick={handleGenerateReport} disabled={reportLoading}>{reportLoading ? 'Generating...' : 'Generate Report'}</Button>
+                        {reportLoading && <p className="text-gray-400">AI is thinking...</p>}
+                        {generatedReport && <div className="bg-gray-900/50 p-4 rounded-lg max-h-60 overflow-y-auto"><pre className="whitespace-pre-wrap text-gray-200">{generatedReport}</pre></div>}
+                    </div>
+                </Card>
+                 <Card title="Recent Safety Incidents" className="lg:col-span-2">
+                    <div className="space-y-3">
+                        {incidents.map(inc => (
+                             <div key={inc.id} className="bg-gray-700/50 p-3 rounded-lg">
+                                <p className="font-bold">{inc.jobTitle} - {inc.date}</p>
+                                <p className="text-sm text-gray-300">{inc.description}</p>
+                             </div>
+                        ))}
+                    </div>
+                </Card>
+            </div>
+        </div>
+    );
+};
+
+const CrewView: React.FC<{ jobs: Job[], onUpdateJob: (job: Job) => void }> = ({ jobs, onUpdateJob }) => {
+    const [briefing, setBriefing] = useState('');
+    const [briefingLoading, setBriefingLoading] = useState(false);
+
+    const handleGenerateBriefing = async () => {
+        setBriefingLoading(true);
+        setBriefing('');
+        const activeJobs = jobs.filter(j => j.status === 'In Progress' || j.status === 'To Do');
+        const prompt = `Create a daily briefing for the construction crew. Today is ${new Date().toDateString()}. The active jobs are: ${activeJobs.map(j => `${j.title} (Status: ${j.status})`).join(', ')}. Include a key focus for the day and a safety reminder.`;
+        try {
+            const result = await getComplexResponse(prompt);
+            setBriefing(result);
+        } catch (error) {
+            console.error(error);
+            setBriefing('Error generating briefing.');
+        } finally {
+            setBriefingLoading(false);
+        }
+    };
+    
+    return (
+        <div>
+            <h1 className="text-3xl font-bold">Crew Things</h1>
+            <p className="text-gray-400 mt-2 mb-6">Organize daily details like Tool Box Talks for the crew.</p>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <Card title="AI Daily Briefing">
+                    <div className="space-y-4">
+                        <Button onClick={handleGenerateBriefing} disabled={briefingLoading}>{briefingLoading ? 'Generating...' : 'Generate Morning Briefing'}</Button>
+                        {briefingLoading && <p className="text-gray-400">AI is preparing the briefing...</p>}
+                        {briefing && <div className="bg-gray-900/50 p-4 rounded-lg"><pre className="whitespace-pre-wrap text-gray-200">{briefing}</pre></div>}
+                    </div>
+                </Card>
+                 <Card title="End of Day Checklist">
+                    <div className="space-y-2 text-gray-300">
+                        <label className="flex items-center gap-2"><input type="checkbox" className="h-4 w-4 bg-gray-700 border-gray-600 rounded" /> Secure worksite</label>
+                        <label className="flex items-center gap-2"><input type="checkbox" className="h-4 w-4 bg-gray-700 border-gray-600 rounded" /> Clean up debris</label>
+                        <label className="flex items-center gap-2"><input type="checkbox" className="h-4 w-4 bg-gray-700 border-gray-600 rounded" /> Store tools properly</label>
+                        <label className="flex items-center gap-2"><input type="checkbox" className="h-4 w-4 bg-gray-700 border-gray-600 rounded" /> Log hours</label>
+                    </div>
+                </Card>
+            </div>
+        </div>
+    );
+};
 
 
 const AddJobModal: React.FC<{
@@ -514,7 +926,26 @@ const JobDetailsModal: React.FC<{
                                 <div><label className="block text-sm font-medium text-gray-400 mb-1">Job Title</label><TextInput name="title" value={formData.title} onChange={handleDetailChange} required /></div>
                                 <div><label className="block text-sm font-medium text-gray-400 mb-1">Client Name</label><TextInput name="client" value={formData.client} onChange={handleDetailChange} required /></div>
                                 <div><label className="block text-sm font-medium text-gray-400 mb-1">Description</label><TextArea name="description" value={formData.description || ''} onChange={handleDetailChange} placeholder="Add a job description..."/></div>
-                                <div><label className="block text-sm font-medium text-gray-400 mb-1">Location</label><TextInput name="location" value={formData.location || ''} onChange={handleDetailChange} placeholder="e.g., 123 Main St..."/></div>
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-400 mb-1">Location</label>
+                                    <TextInput name="location" value={formData.location || ''} onChange={handleDetailChange} placeholder="e.g., 123 Main St..."/>
+                                </div>
+                                {formData.location && (
+                                    <div className="mt-4">
+                                        <div className="aspect-video bg-gray-700 rounded-lg overflow-hidden border border-gray-600">
+                                            <iframe
+                                                title="Job Location"
+                                                width="100%"
+                                                height="100%"
+                                                loading="lazy"
+                                                allowFullScreen
+                                                referrerPolicy="no-referrer-when-downgrade"
+                                                src={`https://maps.google.com/maps?q=${encodeURIComponent(formData.location)}&t=&z=13&ie=UTF8&iwloc=&output=embed`}
+                                                className="border-0"
+                                            ></iframe>
+                                        </div>
+                                    </div>
+                                )}
                                 <div><label className="block text-sm font-medium text-gray-400 mb-1">Priority</label><Select name="priority" value={formData.priority || 'Medium'} onChange={handleDetailChange}><option>Low</option><option>Medium</option><option>High</option></Select></div>
                             </div>
                         )}
@@ -651,6 +1082,10 @@ const App: React.FC = () => {
     });
 
     const [jobs, setJobs] = useState<Job[]>(mockJobs);
+    const [leads, setLeads] = useState<Lead[]>(mockLeads);
+    const [safetyIncidents, setSafetyIncidents] = useState<SafetyIncident[]>(mockSafetyIncidents);
+    const [toolboxTalks, setToolboxTalks] = useState<ToolboxTalk[]>(mockToolboxTalks);
+
     const [isAddJobModalOpen, setIsAddJobModalOpen] = useState(false);
     const [selectedJob, setSelectedJob] = useState<Job | null>(null);
     
@@ -703,12 +1138,13 @@ const App: React.FC = () => {
                                         onJobClick={(job) => setSelectedJob(job)}
                                       />;
             case 'CHAT': return <ChatView />;
+            case 'TERMINAL': return <TerminalView />;
             case 'PROFILE': return <ProfileView profile={userProfile} onSave={handleSaveProfile} />;
-            case 'MARKETING': return <PlaceholderView title="Marketing Hub" description="Manage marketing campaigns, leads, and analytics." />;
-            case 'BOOKWORK': return <PlaceholderView title="Bookwork" description="Handle accounting, payroll, and financial management." />;
-            case 'FOREMAN': return <PlaceholderView title="Foreman Hub" description="A dedicated space for foremen to manage crews and sites." />;
-            case 'SAFETY': return <PlaceholderView title="Safety" description="Centralize safety protocols, reports, and compliance." />;
-            case 'CREW': return <PlaceholderView title="Crew Things" description="Organize daily details like Tool Box Talks for the crew." />;
+            case 'MARKETING': return <MarketingView leads={leads} />;
+            case 'BOOKWORK': return <BookworkView jobs={jobs} />;
+            case 'FOREMAN': return <ForemanView jobs={jobs} />;
+            case 'SAFETY': return <SafetyView incidents={safetyIncidents} talks={toolboxTalks} />;
+            case 'CREW': return <CrewView jobs={jobs} onUpdateJob={handleUpdateJobDetails} />;
             default: return <DashboardView 
                                 user={userProfile} 
                                 setView={setView} 
@@ -734,6 +1170,7 @@ const App: React.FC = () => {
                 <nav className="flex-grow p-4 space-y-2">
                     <NavItem icon={<DashboardIcon />} label="Dashboard" active={view === 'DASHBOARD'} onClick={() => { setView('DASHBOARD'); setIsMobileMenuOpen(false); }} />
                     <NavItem icon={<ChatIcon />} label="Team Chat" active={view === 'CHAT'} onClick={() => { setView('CHAT'); setIsMobileMenuOpen(false); }} />
+                    <NavItem icon={<TerminalIcon />} label="AI Studio Terminal" active={view === 'TERMINAL'} onClick={() => { setView('TERMINAL'); setIsMobileMenuOpen(false); }} />
                     <NavItem icon={<MarketingIcon />} label="Marketing Hub" active={view === 'MARKETING'} onClick={() => { setView('MARKETING'); setIsMobileMenuOpen(false); }} />
                     <NavItem icon={<BookworkIcon />} label="Bookwork" active={view === 'BOOKWORK'} onClick={() => { setView('BOOKWORK'); setIsMobileMenuOpen(false); }} />
                     <NavItem icon={<ForemanIcon />} label="Foreman Hub" active={view === 'FOREMAN'} onClick={() => { setView('FOREMAN'); setIsMobileMenuOpen(false); }} />
@@ -768,13 +1205,13 @@ const App: React.FC = () => {
                         <h1 className="text-xl font-bold">PLACED</h1>
                     </div>
                     <button onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}>
-                        <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24" stroke="currentColor">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
                         </svg>
                     </button>
                 </header>
                 <div className="flex-1 overflow-y-auto">
-                    <div className={view === 'CHAT' ? "h-full" : "p-6"}>
+                    <div className={['CHAT', 'TERMINAL'].includes(view) ? "h-full" : "p-6"}>
                        {renderView()}
                     </div>
                 </div>

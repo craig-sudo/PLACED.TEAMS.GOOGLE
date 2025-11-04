@@ -106,3 +106,27 @@ export interface Activity {
   action: string;
   timestamp: string;
 }
+
+export interface Lead {
+  id: string;
+  name: string;
+  email: string;
+  status: 'New' | 'Contacted' | 'Qualified' | 'Lost';
+  source: string;
+}
+
+export interface SafetyIncident {
+  id: string;
+  date: string;
+  jobId: string;
+  jobTitle: string;
+  description: string;
+  severity: 'Low' | 'Medium' | 'High';
+  reportedBy: string;
+}
+
+export interface ToolboxTalk {
+  id: string;
+  topic: string;
+  points: string[];
+}
